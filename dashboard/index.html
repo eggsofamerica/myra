@@ -434,6 +434,10 @@ details.fold > summary { font: 600 14px var(--display); letter-spacing: .02em; p
     if (links.length) h += '<div class="row meta">' + links.join(' · ') + '</div>';
     if (s.changes) h += '<div class="note"><strong>Final agenda changes:</strong> ' + esc(s.changes) + '</div>';
     if (s.transcriptSum) h += '<div class="note"><strong>Discussion of your items:</strong> ' + esc(s.transcriptSum.text) + (s.transcriptSum.url ? ' <a href="' + href(s.transcriptSum.url) + '">Full review</a>' : '') + '</div>';
+    if ((!s.items || !s.items.length) && (s.preliminary || s.final)) {
+      h += '<div class="meta">The agenda is posted. MyRA reads it at the next morning check (weekdays around 7am) and lists its items here; use "Run the check now" to do it sooner.</div></div>';
+      return h;
+    }
     if (!s.items || !s.items.length) {
       var exp = new Date(day(s.date).getTime() - 6 * 864e5);
       h += '<div class="meta">The preliminary agenda usually posts about a week ahead (around ' + exp.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) + '). MyRA will list its items here and alert you.</div></div>';

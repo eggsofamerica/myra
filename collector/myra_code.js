@@ -5,7 +5,7 @@
 globalThis.MyRA = (function () {
   'use strict';
   var CFG = {
-    VERSION: '2026-11-23.3',
+    VERSION: '2026-12-14.1',
     ROOT: 'YOUR_MYRA_FOLDER_ID',
     INBOX: 'YOUR_INBOX_FOLDER_ID',
     WORK: 'YOUR_WORK_FOLDER_ID',
@@ -637,6 +637,8 @@ globalThis.MyRA = (function () {
     var slot = slotFor(n);
     if (slot && props.getProperty('LAST_SLOT') !== slot) return true;
     if (DriveApp.getFolderById(CFG.INBOX).getFiles().hasNext()) return true;
+    var ra = props.getProperty('RETRY_AT');
+    if (ra && new Date(ra).getTime() <= Date.now()) return true;
     return false;
   }
   function ensureTimer() {
@@ -658,9 +660,32 @@ globalThis.MyRA = (function () {
     db.seeded = n.iso;
     addEvent(db, { type: 'setup_complete', detail: 'MyRA is running. Tracking ' + activeDockets(db).join(' and ') + '.' + (db.next ? ' Next PSC session: ' + db.next.date + '.' : '') });
   }
+  // A DMM outage must not block the DPS-website checks (agendas, transcripts). Failed DMM steps
+  // are retried once an hour for the rest of the day instead of every 5 minutes.
+  function dmmFailed(db, n, what, e) {
+    log(what + ' failed: ' + e);
+    db.retry = db.retry || {};
+    db.retry[what] = 1;
+    db.retryDay = n.day;
+    db.retryAt = new Date(Date.now() + 60 * 60000).toISOString();
+    PropertiesService.getScriptProperties().setProperty('RETRY_AT', db.retryAt);
+    if (db.lastErrorEvent !== n.day) { db.lastErrorEvent = n.day; addEvent(db, { type: 'error', detail: ('DMM ' + what + ' failed (will retry hourly today): ' + e).slice(0, 300) }); }
+  }
+  function retryDmm(db, n) {
+    var todo = Object.keys(db.retry || {});
+    db.retry = {}; db.retryAt = '';
+    PropertiesService.getScriptProperties().setProperty('RETRY_AT', '');
+    if (db.retryDay !== n.day) return false;
+    todo.forEach(function (w) {
+      try { if (w === 'sweep') sweep(db, n); else if (w === 'new cases') checkNewCases(db, n, false); log('retry ok: ' + w); }
+      catch (e) { dmmFailed(db, n, w, e); }
+    });
+    return todo.length > 0;
+  }
   function regularCheck(db, n, force) {
-    try { sweep(db, n); } catch (e) { log('sweep failed: ' + e); throw e; }
-    try { checkNewCases(db, n, false); } catch (e) { log('new cases failed: ' + e); }
+    db.retry = {};
+    try { sweep(db, n); } catch (e) { dmmFailed(db, n, 'sweep', e); }
+    try { checkNewCases(db, n, false); } catch (e) { dmmFailed(db, n, 'new cases', e); }
     try { checkPublications(db, n, false); } catch (e) { log('publications failed: ' + e); }
     if (!db.next || db.next.date < n.day || n.dow === 7 || force) { try { checkNextSession(db, n); } catch (e) { log('next session failed: ' + e); } }
     if (n.dow === 7) { reconcile(db, n); weeklyComments(db); }
@@ -684,6 +709,7 @@ globalThis.MyRA = (function () {
           db.lastCheck = n.iso;
           did.push('check');
         }
+        else if (db.retryAt && new Date(db.retryAt).getTime() <= Date.now()) { if (retryDmm(db, n)) did.push('retry'); }
         if (slot) db.lastSlot = slot;
       }
       if (did.length) writeOutputs(db, n);
