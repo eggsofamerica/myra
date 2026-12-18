@@ -5,7 +5,7 @@
 globalThis.MyRA = (function () {
   'use strict';
   var CFG = {
-    VERSION: '2026-12-14.1',
+    VERSION: '2026-12-17.1',
     ROOT: 'YOUR_MYRA_FOLDER_ID',
     INBOX: 'YOUR_INBOX_FOLDER_ID',
     WORK: 'YOUR_WORK_FOLDER_ID',
@@ -453,6 +453,7 @@ globalThis.MyRA = (function () {
     switch (op.op) {
       case 'track': case 'add_docket': addDocket(db, op.c, op.via || 'manual'); break;
       case 'renarrate': { var cr = normCase(op.c); if (cr && db.dockets[cr]) { docketEvent(db, cr, true); addActivity(db, cr, 'narrative rebuild requested'); } break; }
+      case 'nick': { var cn = normCase(op.c); if (cn && db.dockets[cn]) { var nm = String(op.name || '').replace(/\s+/g, ' ').trim().slice(0, 80); db.dockets[cn].nick = nm; addActivity(db, cn, nm ? 'named "' + nm + '"' : 'name cleared'); } break; }
       case 'untrack': { var c0 = normCase(op.c); if (c0 && db.dockets[c0]) { db.dockets[c0].tr = false; addActivity(db, c0, 'stopped tracking'); } break; }
       case 'pick': pickItem(db, op.date, op.no, op.on !== false, false); break;
       case 'agenda': {
@@ -566,7 +567,7 @@ globalThis.MyRA = (function () {
       version: CFG.VERSION, asof: n.iso, lastCheck: db.lastCheck || '', next: db.next || null,
       dockets: dockets.map(function (k) {
         var fl = filingsOf(db, [k.c]);
-        return { c: k.c, title: k.title, ind: k.ind, co: k.co, tr: !!k.tr, added: k.added, via: k.via, url: caseUrl(k.c), nfilings: fl.length,
+        return { c: k.c, nick: k.nick || '', title: k.title, ind: k.ind, co: k.co, tr: !!k.tr, added: k.added, via: k.via, url: caseUrl(k.c), nfilings: fl.length,
           comments: { week: k.cWeek || 0, total: k.cTotal || 0 }, narrative: db.narratives[k.c] || null,
           filings: k.tr ? fl.filter(function (f) { return !f.bf || f.sum || f.st !== 'listed'; }).slice(0, 40).map(compactFiling) : [],
           history: k.tr ? fl.filter(function (f) { return f.bf && !f.sum && f.st === 'listed'; }).slice(0, 60).map(function (f) { return { fs: f.fs, c: f.c, d: f.d, filer: f.filer, type: f.type, t: f.t, cls: f.cls, ent: f.ent || '', n: f.docs.length, docs: f.docs.map(function (x) { return { t: x.t, sz: x.sz, url: docUrl(x.r) }; }) }; }) : [],
@@ -607,8 +608,16 @@ globalThis.MyRA = (function () {
   }
   function writeSheet(db, n, dockets) {
     var ss = SpreadsheetApp.openById(CFG.SHEET);
-    fillSheet(ss, 'Dockets', ['Case', 'Title', 'Industry', 'Tracked', 'Added', 'Filings', 'Narrative', 'DMM link'],
-      dockets.map(function (k) { return [k.c, k.title, k.ind || '', k.tr ? 'yes' : 'no', k.added || '', filingsOf(db, [k.c]).length, (db.narratives[k.c] || {}).url || '', caseUrl(k.c)]; }));
+    fillSheet(ss, 'Dockets', ['Case', 'Name', 'Title', 'Industry', 'Tracked', 'Added', 'Filings', 'Narrative', 'DMM link'],
+      dockets.map(function (k) { return [k.c, k.nick || '', k.title, k.ind || '', k.tr ? 'yes' : 'no', k.added || '', filingsOf(db, [k.c]).length, (db.narratives[k.c] || {}).url || '', caseUrl(k.c)]; }));
+    if (!ss.getSheetByName('Search dockets')) {
+      // Made once and never rewritten, so the keyword typed in B1 stays put.
+      var sd = ss.insertSheet('Search dockets');
+      sd.getRange(1, 1, 1, 3).setValues([['Keyword:', '', 'Type a word or phrase in B1; matches case number, name and title. Leave B1 empty to see all.']]).setFontWeight('bold');
+      sd.getRange(2, 1, 1, 9).setValues([['Case', 'Name', 'Title', 'Industry', 'Tracked', 'Added', 'Filings', 'Narrative', 'DMM link']]).setFontWeight('bold');
+      sd.getRange(3, 1, 1, 1).setValues([['=IFERROR(FILTER(Dockets!A2:I, Dockets!A2:A<>"", (TRIM($B$1)="")+ISNUMBER(SEARCH(TRIM($B$1), Dockets!A2:A&" "&Dockets!B2:B&" "&Dockets!C2:C))), "No matches")']]);
+      sd.setFrozenRows(2);
+    }
     var tracked = activeDockets(db);
     var fl = filingsOf(db, tracked).slice(0, 500);
     fillSheet(ss, 'Filings', ['Date', 'Case', 'Filed by', 'Type', 'Title', 'Class', 'Documents', 'Status', 'Summary', 'First document'],

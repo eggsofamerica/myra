@@ -110,6 +110,12 @@ details.fold > summary { font: 600 14px var(--display); letter-spacing: .02em; p
 .deadline time { font: 600 13px var(--mono); color: var(--warn); }
 .empty { color: var(--muted); font-size: 14px; padding: 12px 2px; }
 .add { display: flex; gap: 8px; flex-wrap: wrap; }
+.search { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.search input { flex: 1 1 220px; font: 15px var(--body); padding: 9px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--ink); min-width: 0; }
+.nick { font-weight: 600; font-size: 17px; }
+.nickform { display: flex; gap: 8px; flex-wrap: wrap; }
+.nickform input { flex: 1 1 200px; font: 15px var(--body); padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--ink); min-width: 0; }
+[hidden] { display: none !important; }
 .add input { flex: 1 1 180px; font: 15px var(--mono); padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--ink); min-width: 0; }
 .msg { font-size: 13px; color: var(--muted); }
 .msg.bad { color: var(--bad); }
@@ -162,6 +168,8 @@ details.fold > summary { font: 600 14px var(--display); letter-spacing: .02em; p
   function load_(k, d) { try { var v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } }
   function save_(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
   state.pend = load_('myra-pend', {});
+  state.nicks = load_('myra-nicks', {});   // names sent but not yet in the data
+  state.q = '';
   state.ui = load_('myra-ui', {});
   state.runAt = load_('myra-runAt', 0);
   if (state.ui.tab) state.tab = state.ui.tab;
@@ -273,6 +281,18 @@ details.fold > summary { font: 600 14px var(--display); letter-spacing: .02em; p
   // ---------- lookups
   function dockets() { return (state.data && state.data.dockets) || []; }
   function docket(c) { return dockets().filter(function (k) { return k.c === c; })[0]; }
+  // The friendly name: one just sent from this device wins until the collector confirms it.
+  function nickOf(c) { if (Object.prototype.hasOwnProperty.call(state.nicks, c)) return state.nicks[c]; var k = docket(c); return (k && k.nick) || ''; }
+  function hay(k) { return [k.c, nickOf(k.c), k.title, k.co, k.ind].join(' ').toLowerCase(); }
+  function matches(text, q) { return String(q).toLowerCase().split(/\s+/).filter(Boolean).every(function (w) { return text.indexOf(w) >= 0; }); }
+  function applySearch() {
+    var view = $('view'), q = state.q, shown = 0, total = 0;
+    view.querySelectorAll('[data-hay]').forEach(function (el) { total++; var ok = !q || matches(el.dataset.hay, q); el.hidden = !ok; if (ok) shown++; });
+    var off = view.querySelector('details[data-offlist]');
+    if (off) { var any = off.querySelectorAll('[data-hay]:not([hidden])').length; off.hidden = !!q && !any; if (q && any) off.open = true; }
+    var cnt = $('dqcount'); if (cnt) cnt.textContent = q ? shown + ' of ' + total + ' match' : '';
+    var none = $('dqnone'); if (none) none.hidden = !q || shown > 0;
+  }
   function allFilings() {
     var out = [];
     dockets().forEach(function (k) { (k.filings || []).forEach(function (f) { out.push(f); }); });
@@ -306,11 +326,13 @@ details.fold > summary { font: 600 14px var(--display); letter-spacing: .02em; p
       else if (kind === 'entadd') done = (state.data.entities || []).some(function (e) { return safeKey(e.name).toLowerCase() === parts.slice(1).join(':').toLowerCase(); });
       else if (kind === 'entdel') done = !(state.data.entities || []).some(function (e) { return safeKey(e.name).toLowerCase() === parts.slice(1).join(':').toLowerCase(); });
       else if (kind === 'sum' || kind === 'parts') { var f = filingByFs(parts[1]); done = !!(f && f.sumAt && Date.parse(f.sumAt + 'T23:59:59') > at && (kind === 'sum' ? f.sum : (f.partSums || []).length)); }
+      else if (kind === 'nick') { var kn = docket(parts[1]); done = !!(kn && (kn.nick || '') === (state.nicks[parts[1]] || '')); if (done) delete state.nicks[parts[1]]; }
       else if (kind === 'renarr') { var n = docket(parts[1]); done = !!(n && n.narrative && Date.parse(n.narrative.updated + 'T23:59:59') > at); }
       var limit = (kind === 'sum' || kind === 'parts' || kind === 'renarr' || kind === 'approve') ? 4 * 864e5 : 2 * 3600e3;
       if (done || now - at > limit) delete state.pend[k];
     });
-    save_('myra-pend', state.pend);
+    Object.keys(state.nicks).forEach(function (c) { if (!state.pend[safeKey('nick:' + c)]) delete state.nicks[c]; });
+    save_('myra-pend', state.pend); save_('myra-nicks', state.nicks);
   }
   function safeKey(k) { return String(k).replace(/[^A-Za-z0-9.:_-]/g, '_'); }
   function pending(k) { return !!state.pend[safeKey(k)]; }
@@ -419,7 +441,7 @@ details.fold > summary { font: 600 14px var(--display); letter-spacing: .02em; p
     h += dl.length ? deadlineRows(dl) : '<div class="meta">No deadlines in the next 60 days.</div>';
     h += '</div>';
     var act = (d.activity || []).slice(0, 12);
-    if (act.length) h += '<div class="card"><h2>Recent activity</h2><ul class="flist">' + act.map(function (a) { return '<li class="meta">' + esc(new Date(a.ts).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })) + ' · ' + (a.c ? '<span class="num">' + esc(a.c) + '</span> ' : '') + esc(a.text) + '</li>'; }).join('') + '</ul></div>';
+    if (act.length) h += '<div class="card"><h2>Recent activity</h2><ul class="flist">' + act.map(function (a) { return '<li class="meta">' + esc(new Date(a.ts).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })) + ' · ' + (a.c ? '<span class="num">' + esc(a.c) + '</span> ' + (nickOf(a.c) ? '(' + esc(nickOf(a.c)) + ') ' : '') : '') + esc(a.text) + '</li>'; }).join('') + '</ul></div>';
     return h;
   }
   function viewSession() {
@@ -488,11 +510,15 @@ details.fold > summary { font: 600 14px var(--display); letter-spacing: .02em; p
     if (waitingAdds.length) h += '<div class="pending">Adding ' + waitingAdds.map(function (k) { return esc(k.slice(4)); }).join(', ') + '. It shows up here within 5 minutes; its narrative comes with the next check.</div>';
     h += '</div>';
     var on = dockets().filter(function (k) { return k.tr; }), off = dockets().filter(function (k) { return !k.tr; });
+    if (on.length + off.length > 1) h += '<div class="search"><input id="dq" type="search" autocomplete="off" placeholder="Search by name, number, title or company" aria-label="Search dockets" value="' + esc(state.q) + '"><span class="meta" id="dqcount" aria-live="polite"></span></div><div class="empty" id="dqnone" hidden>No dockets match.</div>';
     if (!on.length) h += '<div class="empty">No tracked dockets.</div>';
     on.forEach(function (k) {
       var fl = k.filings || [], hist = k.history || [], rn = pending('renarr:' + k.c), un = pending('untrack:' + k.c);
-      h += '<div class="card on"><div class="row"><a class="num" href="' + href(k.url) + '">' + esc(k.c) + '</a><span class="pill">' + esc(k.ind || '') + '</span><span class="meta">' + esc(k.nfilings) + ' filings' + (k.comments && k.comments.total ? ' · ' + esc(k.comments.total) + ' public comments since tracking' : '') + '</span><span class="spacer"></span>' +
+      var nk = nickOf(k.c), editing = state.ui['nick:' + k.c], nsent = pending('nick:' + k.c);
+      h += '<div class="card on" data-hay="' + esc(hay(k)) + '"><div class="row"><a class="num" href="' + href(k.url) + '">' + esc(k.c) + '</a><span class="pill">' + esc(k.ind || '') + '</span><span class="meta">' + esc(k.nfilings) + ' filings' + (k.comments && k.comments.total ? ' · ' + esc(k.comments.total) + ' public comments since tracking' : '') + '</span><span class="spacer"></span>' +
         (un ? '<span class="pending">Stopping…</span>' : '<button class="btn ghost small" data-untrack="' + esc(k.c) + '">Stop tracking</button>') + '</div>';
+      if (editing) h += '<form class="nickform" data-nickform="' + esc(k.c) + '"><input type="text" maxlength="80" value="' + esc(nk) + '" placeholder="Friendly name, e.g. Con Ed gas rate case" aria-label="Friendly name for ' + esc(k.c) + '"><button class="btn small" type="submit">Save</button><button class="btn ghost small" type="button" data-nickcancel="' + esc(k.c) + '">Cancel</button></form>';
+      else h += '<div class="row">' + (nk ? '<span class="nick">' + esc(nk) + '</span>' : '') + (nsent ? '<span class="pending">Saving</span>' : '') + '<button class="btn ghost small" data-nickedit="' + esc(k.c) + '">' + (nk ? 'Rename' : 'Add a name') + '</button></div>';
       h += '<div class="title">' + esc(k.title) + '</div>';
       if (k.narrative) h += '<div class="note"><strong>State of play</strong> <span class="meta">(' + fmtDate(k.narrative.updated) + ')</span><br>' + esc(k.narrative.excerpt) + ' <a href="' + href(k.narrative.url) + '">Full narrative</a></div>';
       else h += '<div class="meta">Narrative coming with the next check.</div>';
@@ -504,8 +530,9 @@ details.fold > summary { font: 600 14px var(--display); letter-spacing: .02em; p
       }).join('') + '</ul></details>';
       h += '<div class="row">' + (rn ? '<span class="pending">Rebuilding the narrative with the next check</span>' : '<button class="btn ghost small" data-renarr="' + esc(k.c) + '">Rebuild narrative</button>') + '</div></div>';
     });
-    if (off.length) h += '<details class="fold"><summary>Not tracked (' + off.length + ')</summary><div class="list" style="margin-top:8px">' + off.map(function (k) {
-      return '<div class="row"><a class="num" href="' + href(k.url) + '">' + esc(k.c) + '</a><span class="meta" style="flex:1 1 200px">' + esc(k.title) + '</span>' + (pending('track:' + k.c) ? '<span class="pending">Tracking…</span>' : '<button class="btn ghost small" data-track="' + esc(k.c) + '">Track again</button>') + '</div>';
+    if (off.length) h += '<details class="fold" data-offlist><summary>Not tracked (' + off.length + ')</summary><div class="list" style="margin-top:8px">' + off.map(function (k) {
+      var nk = nickOf(k.c);
+      return '<div class="row" data-hay="' + esc(hay(k)) + '"><a class="num" href="' + href(k.url) + '">' + esc(k.c) + '</a><span class="meta" style="flex:1 1 200px">' + (nk ? '<b>' + esc(nk) + '</b> · ' : '') + esc(k.title) + '</span>' + (pending('track:' + k.c) ? '<span class="pending">Tracking…</span>' : '<button class="btn ghost small" data-track="' + esc(k.c) + '">Track again</button>') + '</div>';
     }).join('') + '</div></details>';
     return h;
   }
@@ -549,7 +576,14 @@ details.fold > summary { font: 600 14px var(--display); letter-spacing: .02em; p
     $('t-session').textContent = s && daysFrom(s.date) > -1 ? day(s.date).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '–';
     $('t-dead').textContent = (d.deadlines || []).filter(function (x) { return daysFrom(x.date) <= 30; }).length;
     var v = state.tab === 'session' ? viewSession() : state.tab === 'dockets' ? viewDockets() : state.tab === 'cases' ? viewCases() : state.tab === 'prefs' ? viewSettings() : viewToday();
+    // Keep typing undisturbed when new data arrives mid-edit: remember the focused field and restore it.
+    var ae = document.activeElement, keep = null;
+    if (ae && ae.tagName === 'INPUT' && $('view').contains(ae)) {
+      var nf = ae.closest('[data-nickform]');
+      keep = { sel: ae.id ? '#' + ae.id : nf ? '[data-nickform="' + nf.dataset.nickform + '"] input' : '', val: ae.value, a: ae.selectionStart, b: ae.selectionEnd };
+    }
     $('view').innerHTML = v;
+    if (keep && keep.sel) { var re = $('view').querySelector(keep.sel); if (re) { re.value = keep.val; re.focus(); try { re.setSelectionRange(keep.a, keep.b); } catch (e) {} } }
     wire();
   }
   function wire() {
@@ -573,6 +607,19 @@ details.fold > summary { font: 600 14px var(--display); letter-spacing: .02em; p
       var fs = it.key.filter(function (f) { return !f.sum && (it.approved || []).indexOf(f.fs) < 0 && state.sel[s.date + '|' + no + '|' + f.fs] !== false; }).map(function (f) { return f.fs; });
       if (!fs.length) { b.textContent = 'Tick at least one filing'; return; }
       send('approve:' + s.date + ':' + no, { op: 'approve', date: s.date, no: no, fs: fs }, b);
+    }; });
+    var dq = $('dq');
+    if (dq) { dq.oninput = function () { state.q = dq.value; applySearch(); }; applySearch(); }
+    view.querySelectorAll('[data-nickedit]').forEach(function (b) { b.onclick = function () { state.ui['nick:' + b.dataset.nickedit] = true; render(); var f = view.querySelector('[data-nickform="' + b.dataset.nickedit + '"] input'); if (f) { f.focus(); f.select(); } }; });
+    view.querySelectorAll('[data-nickcancel]').forEach(function (b) { b.onclick = function () { delete state.ui['nick:' + b.dataset.nickcancel]; render(); }; });
+    view.querySelectorAll('[data-nickform]').forEach(function (f) { f.onsubmit = function (e) {
+      e.preventDefault();
+      var c = f.dataset.nickform, name = f.querySelector('input').value.replace(/\s+/g, ' ').trim().slice(0, 80);
+      delete state.ui['nick:' + c];
+      var k = docket(c);
+      if (name === ((k && k.nick) || '') && !Object.prototype.hasOwnProperty.call(state.nicks, c)) { render(); return; }
+      state.nicks[c] = name; save_('myra-nicks', state.nicks);
+      send('nick:' + c, { op: 'nick', c: c, name: name }, f.querySelector('button[type=submit]'));
     }; });
     view.querySelectorAll('[data-untrack]').forEach(function (b) { b.onclick = function () { send('untrack:' + b.dataset.untrack, { op: 'untrack', c: b.dataset.untrack }, b); }; });
     view.querySelectorAll('[data-track]').forEach(function (b) { b.onclick = function () { send('track:' + b.dataset.track, { op: 'track', c: b.dataset.track }, b); }; });
