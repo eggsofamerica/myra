@@ -5,7 +5,7 @@
 globalThis.MyRA = (function () {
   'use strict';
   var CFG = {
-    VERSION: '2026-12-17.1',
+    VERSION: '2026-12-17.2',
     ROOT: 'YOUR_MYRA_FOLDER_ID',
     INBOX: 'YOUR_INBOX_FOLDER_ID',
     WORK: 'YOUR_WORK_FOLDER_ID',
@@ -400,14 +400,17 @@ globalThis.MyRA = (function () {
     files.sort(function (a, b) { return a.getDateCreated() - b.getDateCreated(); });
     var n = 0;
     files.forEach(function (f) {
-      var ops = [];
+      var ops = [], hold = false;
       try { var j = JSON.parse(f.getBlob().getDataAsString()); ops = j.ops || [j]; }
       catch (e) { log('inbox: could not read ' + f.getName() + ': ' + e); }
       ops.forEach(function (op) {
         if (timeLeft() < 30000) { log('inbox: out of time; op deferred'); return; }
+        if (op && op.op === 'refresh') hold = true;
         try { applyOp(db, op); n++; } catch (e) { log('inbox op ' + JSON.stringify(op).slice(0, 140) + ' failed: ' + e); }
       });
-      f.setTrashed(true);
+      // A refresh request stays in the inbox until this run has written its results, because the
+      // scheduled check waits for the inbox to empty before it reads the event queue.
+      if (hold) HELD.push(f); else f.setTrashed(true);
     });
     if (n) log('inbox: applied ' + n + ' op(s)');
     return n;
@@ -454,6 +457,7 @@ globalThis.MyRA = (function () {
       case 'track': case 'add_docket': addDocket(db, op.c, op.via || 'manual'); break;
       case 'renarrate': { var cr = normCase(op.c); if (cr && db.dockets[cr]) { docketEvent(db, cr, true); addActivity(db, cr, 'narrative rebuild requested'); } break; }
       case 'nick': { var cn = normCase(op.c); if (cn && db.dockets[cn]) { var nm = String(op.name || '').replace(/\s+/g, ' ').trim().slice(0, 80); db.dockets[cn].nick = nm; addActivity(db, cn, nm ? 'named "' + nm + '"' : 'name cleared'); } break; }
+      case 'refresh': { db.refreshReq = true; break; }
       case 'untrack': { var c0 = normCase(op.c); if (c0 && db.dockets[c0]) { db.dockets[c0].tr = false; addActivity(db, c0, 'stopped tracking'); } break; }
       case 'pick': pickItem(db, op.date, op.no, op.on !== false, false); break;
       case 'agenda': {
@@ -699,8 +703,10 @@ globalThis.MyRA = (function () {
     if (!db.next || db.next.date < n.day || n.dow === 7 || force) { try { checkNextSession(db, n); } catch (e) { log('next session failed: ' + e); } }
     if (n.dow === 7) { reconcile(db, n); weeklyComments(db); }
   }
+  var HELD = [];
   function tick(force) {
     START = Date.now();
+    HELD = [];
     try { ensureTimer(); } catch (e) { log('timer update failed: ' + e); }
     if (!needsWork(force)) { flushLog(); return; }
     var lock = LockService.getScriptLock();
@@ -718,7 +724,14 @@ globalThis.MyRA = (function () {
           db.lastCheck = n.iso;
           did.push('check');
         }
+        else if (db.refreshReq) {
+          // "Run the check now" on the dashboard: look at DMM and the DPS website again before the check reads the queue.
+          try { sweep(db, n); } catch (e) { log('refresh sweep failed: ' + e); }
+          try { checkPublications(db, n, false); } catch (e) { log('refresh publications failed: ' + e); }
+          did.push('refresh');
+        }
         else if (db.retryAt && new Date(db.retryAt).getTime() <= Date.now()) { if (retryDmm(db, n)) did.push('retry'); }
+        db.refreshReq = false;
         if (slot) db.lastSlot = slot;
       }
       if (did.length) writeOutputs(db, n);
@@ -734,6 +747,7 @@ globalThis.MyRA = (function () {
       if (db.lastErrorEvent !== n.day) { db.lastErrorEvent = n.day; addEvent(db, { type: 'error', detail: String(e).slice(0, 300) }); }
       try { saveDb(db); writeOutputs(db, n); } catch (x) {}
     } finally {
+      HELD.forEach(function (f) { try { f.setTrashed(true); } catch (e) {} });
       if (did.length) log('tick done: ' + did.join(', ') + ' in ' + Math.round((Date.now() - START) / 1000) + 's');
       flushLog();
       lock.releaseLock();

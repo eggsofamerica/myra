@@ -365,7 +365,11 @@ details.fold > summary { font: 600 14px var(--display); letter-spacing: .02em; p
   function runCheck() {
     if (!state.mcp || state.starting) return;
     state.starting = true; paintRun();
-    state.mcp.callTool(RUNNER, 'fire_trigger', { trigger_id: CHECK_TASK, text: 'Started from the MyRA dashboard.' }, { cache: false })
+    // First ask the collector to look at DMM again, so filings posted since the morning are included.
+    // The check waits for this request to leave the inbox before it reads the queue.
+    state.mcp.callTool(SERVER, 'create_file', { title: 'dash__refresh__' + Date.now() + '.json', parentId: INBOX, contentMimeType: 'text/plain', textContent: JSON.stringify({ ops: [{ op: 'refresh' }] }), disableConversionToGoogleType: true }, { cache: false })
+      .catch(function () {})
+      .then(function () { return state.mcp.callTool(RUNNER, 'fire_trigger', { trigger_id: CHECK_TASK, text: 'Started from the MyRA dashboard.' }, { cache: false }); })
       .then(function () { state.starting = false; state.runAt = Date.now(); save_('myra-runAt', state.runAt); render(); })
       .catch(function (e) { state.starting = false; paintRun(); banner('Couldn\'t start the check: ' + errorText(e), 'bad'); });
   }
