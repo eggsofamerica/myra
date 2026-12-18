@@ -5,7 +5,7 @@
 globalThis.MyRA = (function () {
   'use strict';
   var CFG = {
-    VERSION: '2026-12-17.2',
+    VERSION: '2026-12-17.3',
     ROOT: 'YOUR_MYRA_FOLDER_ID',
     INBOX: 'YOUR_INBOX_FOLDER_ID',
     WORK: 'YOUR_WORK_FOLDER_ID',
@@ -17,6 +17,7 @@ globalThis.MyRA = (function () {
     DPS: 'https://dps.ny.gov',
     TZ: 'America/New_York',
     TIME_BUDGET_MS: 270000,
+    SESSION_PULL_HOUR: 17,               // on PSC session days, look again at 5 p.m. for the day's orders
     CHECK_HOUR: 6,                       // daily collection, weekdays; Sunday adds the weekly reconcile
     START_DOCKETS: ['26-G-0384', '22-M-0149'],
     NEW_CASE_RE: /^\d{2}-[EGM]-\d{4}$/   // new-proceeding alerts: numbered electric, gas and general cases
@@ -642,6 +643,12 @@ globalThis.MyRA = (function () {
 
   // ------------------------------------------------------------------ scheduling
   function slotFor(n) { return n.h >= CFG.CHECK_HOUR ? n.day : null; }
+  function sessionDays(db, n) {
+    var out = Object.keys(db.sessions).filter(function (d) { return d >= n.day; });
+    if (db.next && db.next.date >= n.day && out.indexOf(db.next.date) < 0) out.push(db.next.date);
+    return out;
+  }
+  function pmDue(n, days, lastPm) { return n.h >= CFG.SESSION_PULL_HOUR && days.indexOf(n.day) >= 0 && lastPm !== n.day; }
   function needsWork(force) {
     if (force) return true;
     var props = PropertiesService.getScriptProperties(), n = nyNow();
@@ -649,6 +656,8 @@ globalThis.MyRA = (function () {
     if (props.getProperty('CODE_VERSION') !== CFG.VERSION) return true;
     var slot = slotFor(n);
     if (slot && props.getProperty('LAST_SLOT') !== slot) return true;
+    var sd = []; try { sd = JSON.parse(props.getProperty('SESSION_DAYS') || '[]'); } catch (e) {}
+    if (pmDue(n, sd, props.getProperty('LAST_PM'))) return true;
     if (DriveApp.getFolderById(CFG.INBOX).getFiles().hasNext()) return true;
     var ra = props.getProperty('RETRY_AT');
     if (ra && new Date(ra).getTime() <= Date.now()) return true;
@@ -724,6 +733,13 @@ globalThis.MyRA = (function () {
           db.lastCheck = n.iso;
           did.push('check');
         }
+        else if (pmDue(n, sessionDays(db, n), db.lastPm)) {
+          // Session day: the Commission's orders and press releases usually post that afternoon.
+          db.lastPm = n.day;
+          try { sweep(db, n); } catch (e) { log('session-day sweep failed: ' + e); }
+          try { checkPublications(db, n, false); } catch (e) { log('session-day publications failed: ' + e); }
+          did.push('session-day pull');
+        }
         else if (db.refreshReq) {
           // "Run the check now" on the dashboard: look at DMM and the DPS website again before the check reads the queue.
           try { sweep(db, n); } catch (e) { log('refresh sweep failed: ' + e); }
@@ -739,6 +755,8 @@ globalThis.MyRA = (function () {
       var props = PropertiesService.getScriptProperties();
       props.setProperty('BUSY', '0');
       if (db.lastSlot) props.setProperty('LAST_SLOT', db.lastSlot);
+      props.setProperty('SESSION_DAYS', JSON.stringify(sessionDays(db, n)));
+      if (db.lastPm) props.setProperty('LAST_PM', db.lastPm);
       props.setProperty('CODE_VERSION', CFG.VERSION);
     } catch (e) {
       log('ERROR ' + (e && e.stack ? e.stack.split('\n').slice(0, 3).join(' | ') : e));

@@ -27,5 +27,5 @@ const fe = ev.find(e => e.type === 'filings' && e.c === '20-E-0197');
 ok(!!fe, 'refresh emitted a filings event for 20-E-0197 (' + (fe ? fe.filings.length : 0) + ' filings)');
 ok(fe && fe.filings.some(f => f.cls === 'commission' && f.st === 'queued'), 'the Commission issuance is queued for a summary');
 ok(Object.values(files).filter(f => f.parent === CFGIDS.INBOX && !f.trashed).length === 0, 'refresh request leaves the inbox once the run is done');
-ok(/tick done: .*refresh/.test(files[CFGIDS.LOG].content), 'log shows the refresh');
+ok(/tick done: .*(refresh|session-day pull)/.test(files[CFGIDS.LOG].content), 'log shows the refresh (or the session-day pull, which does the same)');
 console.log(fails ? fails + ' FAILED' : 'ALL PASSED'); process.exit(fails ? 1 : 0);

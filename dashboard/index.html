@@ -384,7 +384,7 @@ details.fold > summary { font: 600 14px var(--display); letter-spacing: .02em; p
     b.textContent = state.starting ? 'Starting…' : running ? 'Check running' : 'Run the check now';
     b.className = 'btn' + (n ? '' : ' ghost');
     if (running) { bar.hidden = false; bar.innerHTML = '<span>Check started ' + esc(new Date(state.runAt).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })) + '. It waits for your latest requests to reach MyRA, then works through them. Summaries usually land here within 10 to 20 minutes, with a push alert.</span>'; }
-    else if (n) { bar.hidden = false; bar.innerHTML = '<span style="flex:1 1 240px">' + n + ' request' + (n > 1 ? 's' : '') + ' waiting for the next check (weekdays 6:49 a.m.).</span><button class="btn small" id="runnow">Run it now</button>'; $('runnow').onclick = runCheck; }
+    else if (n) { bar.hidden = false; bar.innerHTML = '<span style="flex:1 1 240px">' + n + ' request' + (n > 1 ? 's' : '') + ' waiting for the next check (weekdays 6:49 a.m. and 5:49 p.m.).</span><button class="btn small" id="runnow">Run it now</button>'; $('runnow').onclick = runCheck; }
     else bar.hidden = true;
   }
 
@@ -563,7 +563,7 @@ details.fold > summary { font: 600 14px var(--display); letter-spacing: .02em; p
     h += '</div><form id="entform" style="display:grid;gap:8px;border-top:1px solid var(--line);padding-top:10px"><label class="meta" for="entname">Add an entity</label><div class="add"><input id="entname" type="text" placeholder="Name, e.g. NRDC" aria-label="Entity name"></div>' +
       '<label class="meta" for="entmatch">Names as they appear in DMM, separated by commas (optional; defaults to the name above)</label><div class="add"><input id="entmatch" type="text" placeholder="National Resources Defense Council, Natural Resources Defense Council" aria-label="Names as they appear in DMM"><button class="btn" type="submit">Add</button></div></form></div>';
     h += '<div class="card"><h2>Where things live</h2><div class="row"><a href="' + href(SHEET_URL) + '">MyRA Sheet</a><a href="' + href(FOLDER_URL) + '">Drive folder</a><a href="' + href(DIGESTS_URL) + '">Digests</a></div>' +
-      '<div class="meta">The collector checks DMM and the DPS website each weekday around 6 a.m. The check writes summaries and the digest at 6:49 a.m. Requests you make here reach the collector within 5 minutes; summaries come with the next check, or within about 10 to 20 minutes if you press "Run the check now" at the top.</div></div>';
+      '<div class="meta">The collector checks DMM and the DPS website each weekday around 6 a.m., and again at 5 p.m. on PSC session days for that day's orders. The check writes summaries and the digest at 6:49 a.m. and, when there is news, at 5:49 p.m. Requests you make here reach the collector within 5 minutes; summaries come with the next check, or within about 10 to 20 minutes if you press "Run the check now" at the top.</div></div>';
     return h;
   }
 
