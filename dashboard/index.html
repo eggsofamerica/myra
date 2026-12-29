@@ -405,15 +405,15 @@ details.fold > summary { font: 600 14px var(--display); letter-spacing: .02em; p
     opts = opts || {};
     var h = '<li><div class="ftitle">' + filingLink(f) + '</div><div class="fmeta"><span>' + fmtDate(f.d) + '</span><span>·</span><span>' + esc(f.filer) + '</span><span>·</span><span>' + esc(f.type) + '</span>' +
       (f.n > 1 ? '<span>· ' + f.n + ' documents</span>' : '') + (f.pages ? '<span>· ' + esc(f.pages) + ' pp.</span>' : '') + clsPill(f) + '</div>';
-    if (f.docs && f.docs.length > 1) h += '<details><summary>All documents</summary><ul class="flist" style="margin-top:6px">' + f.docs.map(function (d) { return '<li class="meta"><a href="' + href(d.url) + '">' + esc(d.t) + '</a> ' + esc(d.sz || '') + '</li>'; }).join('') + '</ul></details>';
+    if (f.docs && f.docs.length > 1) h += '<details data-key="docs:' + esc(f.fs) + '"><summary>All documents</summary><ul class="flist" style="margin-top:6px">' + f.docs.map(function (d) { return '<li class="meta"><a href="' + href(d.url) + '">' + esc(d.t) + '</a> ' + esc(d.sz || '') + '</li>'; }).join('') + '</ul></details>';
     if (f.sum) {
-      h += '<details' + (opts.open ? ' open' : '') + '><summary>Summary' + (f.scope === 'start' ? ' (opening pages)' : '') + '</summary><div class="summary">' + md(f.sum) + '</div></details>';
-      (f.partSums || []).forEach(function (p) { h += '<details><summary>Section: ' + esc(p.label) + '</summary><div class="summary">' + md(p.text) + '</div></details>'; });
+      h += '<details data-key="sum:' + esc(f.fs) + '"' + (opts.open ? ' open' : '') + '><summary>Summary' + (f.scope === 'start' ? ' (opening pages)' : '') + '</summary><div class="summary">' + md(f.sum) + '</div></details>';
+      (f.partSums || []).forEach(function (p) { h += '<details data-key="part:' + esc(f.fs) + ':' + esc(p.label) + '"><summary>Section: ' + esc(p.label) + '</summary><div class="summary">' + md(p.text) + '</div></details>'; });
       var sugg = (f.sugg || []).filter(function (s) { return !(f.partSums || []).some(function (p) { return p.label === s.label; }); });
       if (sugg.length) {
         var sk = 'parts:' + f.fs;
         if (pending(sk)) h += '<span class="pending">Section summaries requested</span>';
-        else h += '<details><summary>Read more of this filing</summary><ul class="checks">' + sugg.map(function (s, i) {
+        else h += '<details data-key="more:' + esc(f.fs) + '"><summary>Read more of this filing</summary><ul class="checks">' + sugg.map(function (s, i) {
           return '<li><label><input type="checkbox" data-part="' + esc(f.fs) + '" data-i="' + i + '"' + (state.sel[f.fs + '#' + i] ? ' checked' : '') + '> <span>' + esc(s.label) + (s.where ? ' <span class="meta">(' + esc(s.where.replace(/^1:/, 'pp. ')) + ')</span>' : '') + '</span></label></li>';
         }).join('') + '</ul><div class="row" style="margin-top:6px"><button class="btn small" data-parts="' + esc(f.fs) + '">Summarize selected sections</button></div></details>';
       }
@@ -528,7 +528,7 @@ details.fold > summary { font: 600 14px var(--display); letter-spacing: .02em; p
       else h += '<div class="meta">Narrative coming with the next check.</div>';
       if (k.deadlines && k.deadlines.length) h += deadlineRows(k.deadlines);
       if (fl.length) h += '<details class="fold"' + (state.ui['open:' + k.c] ? ' open' : '') + ' data-fold="' + esc(k.c) + '"><summary>New and summarized filings (' + fl.length + ')</summary><ul class="flist" style="margin-top:8px">' + fl.map(function (f) { return filingRow(f); }).join('') + '</ul></details>';
-      if (hist.length) h += '<details class="fold"><summary>Earlier filings (' + hist.length + ' most recent)</summary><ul class="flist" style="margin-top:8px">' + hist.map(function (f) {
+      if (hist.length) h += '<details class="fold"' + (state.ui['open:hist:' + k.c] ? ' open' : '') + ' data-fold="hist:' + esc(k.c) + '"><summary>Earlier filings (' + hist.length + ' most recent)</summary><ul class="flist" style="margin-top:8px">' + hist.map(function (f) {
         if (!f.c) f.c = k.c;
         return '<li><div class="ftitle">' + filingLink(f) + '</div><div class="fmeta"><span>' + fmtDate(f.d) + '</span><span>·</span><span>' + esc(f.filer) + '</span>' + clsPill(f) + (pending('sum:' + f.fs) ? '<span class="pending">Summary requested</span>' : '<button class="btn ghost small" data-sum="' + esc(f.fs) + '">Summarize</button>') + '</div></li>';
       }).join('') + '</ul></details>';
@@ -586,7 +586,12 @@ details.fold > summary { font: 600 14px var(--display); letter-spacing: .02em; p
       var nf = ae.closest('[data-nickform]');
       keep = { sel: ae.id ? '#' + ae.id : nf ? '[data-nickform="' + nf.dataset.nickform + '"] input' : '', val: ae.value, a: ae.selectionStart, b: ae.selectionEnd };
     }
+    var openKeys = {}, sy = window.scrollY;
+    $('view').querySelectorAll('details[open]').forEach(function (d) { var k = d.dataset.key || (d.dataset.fold && 'fold:' + d.dataset.fold); if (k) openKeys[k] = 1; });
     $('view').innerHTML = v;
+    $('view').querySelectorAll('details').forEach(function (d) { var k = d.dataset.key || (d.dataset.fold && 'fold:' + d.dataset.fold); if (k && openKeys[k]) d.open = true; });
+    if (state.lastView === state.tab) window.scrollTo(0, sy);
+    state.lastView = state.tab;
     if (keep && keep.sel) { var re = $('view').querySelector(keep.sel); if (re) { re.value = keep.val; re.focus(); try { re.setSelectionRange(keep.a, keep.b); } catch (e) {} } }
     wire();
   }
